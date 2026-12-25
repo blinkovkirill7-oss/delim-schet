@@ -23,6 +23,9 @@ button{cursor:pointer;background:var(--ink);color:#fff;font-weight:700;width:100
 button:hover{background:#000}
 li button{width:auto;min-height:36px;padding:2px 10px;background:none;color:var(--soft);border:1px solid var(--line);font-weight:500}
 li button:hover{background:var(--field)}
+.actions{display:flex;gap:6px;flex-shrink:0}
+.ghost{background:none;color:var(--ink);border-color:var(--line);margin-top:8px}
+.ghost:hover{background:var(--field)}
 .main{background:var(--bg);font-size:19px;min-height:54px}
 .main:hover{background:#155244}
 label.field{display:block;color:var(--soft);font-size:15px;margin-bottom:2px}
@@ -60,7 +63,8 @@ li{display:flex;justify-content:space-between;align-items:center;gap:10px;paddin
   <label class="field" for="payer">Кто платил</label>
   <select id="payer"></select>
   <fieldset id="shares"></fieldset>
-  <button>Добавить трату</button>
+  <button id="saveExpense">Добавить трату</button>
+  <button type="button" class="ghost" id="cancelEdit" hidden>Отменить изменение</button>
 </form>
 <p class="error" id="expenseError" role="alert"></p>
 <ul id="expenses"></ul>
@@ -73,15 +77,40 @@ li{display:flex;justify-content:space-between;align-items:center;gap:10px;paddin
 
 <script>
 const $ = id => document.getElementById(id);
-let people = [], expenses = [], nextId = 1;
+let people = [], expenses = [], nextId = 1, editing = null;
 const nameOf = id => people.find(p => p.id === id).name;
 const money = k => (k / 100).toLocaleString('ru-RU', {maximumFractionDigits: 2}) + ' ₽';
 
-function row(list, text, onDelete) {
+function row(list, text, onDelete, onEdit) {
   const li = document.createElement('li');
   li.append(Object.assign(document.createElement('span'), {textContent: text}));
-  if (onDelete) li.append(Object.assign(document.createElement('button'), {type: 'button', textContent: 'Удалить', onclick: onDelete}));
+  const box = Object.assign(document.createElement('span'), {className: 'actions'});
+  const add = (label, fn) => box.append(Object.assign(document.createElement('button'), {type: 'button', textContent: label, onclick: fn}));
+  if (onEdit) add('Изменить', onEdit);
+  if (onDelete) add('Удалить', onDelete);
+  if (box.children.length) li.append(box);
   list.append(li);
+}
+
+function stopEditing() {
+  editing = null;
+  $('title').value = $('amount').value = '';
+  document.querySelectorAll('#shares input').forEach(i => i.checked = true);
+  $('saveExpense').textContent = 'Добавить трату';
+  $('cancelEdit').hidden = true;
+}
+
+function startEdit(e) {
+  clearMessages();
+  editing = e;
+  render();
+  $('title').value = e.title;
+  $('amount').value = e.sum / 100;
+  $('payer').value = e.payer;
+  document.querySelectorAll('#shares input').forEach(i => i.checked = e.shares.includes(Number(i.value)));
+  $('saveExpense').textContent = 'Сохранить изменения';
+  $('cancelEdit').hidden = false;
+  $('expenseForm').scrollIntoView({behavior: 'smooth', block: 'center'});
 }
 
 function payRow(text, sum) {
@@ -124,8 +153,9 @@ function render() {
   });
   $('expenses').replaceChildren();
   expenses.forEach(e => row($('expenses'),
-    `${e.title}: ${money(e.sum)}, платил(а) ${nameOf(e.payer)}, на: ${e.shares.map(nameOf).join(', ')}`,
-    () => { expenses = expenses.filter(x => x !== e); clearMessages(); render(); }));
+    `${e === editing ? '✎ ' : ''}${e.title}: ${money(e.sum)}, платил(а) ${nameOf(e.payer)}, на: ${e.shares.map(nameOf).join(', ')}`,
+    () => { if (editing === e) stopEditing(); expenses = expenses.filter(x => x !== e); clearMessages(); render(); },
+    () => startEdit(e)));
 }
 
 $('personForm').onsubmit = ev => {
@@ -149,11 +179,13 @@ $('expenseForm').onsubmit = ev => {
   if (!(sum > 0)) return fail('Введите сумму больше нуля.');
   const shares = [...document.querySelectorAll('#shares input:checked')].map(i => Number(i.value));
   if (!shares.length) return fail('Отметьте, на кого делить трату.');
-  expenses.push({title: $('title').value.trim() || 'Трата', sum, payer: Number($('payer').value), shares});
-  $('title').value = $('amount').value = '';
-  document.querySelectorAll('#shares input').forEach(i => i.checked = true);
+  const data = {title: $('title').value.trim() || 'Трата', sum, payer: Number($('payer').value), shares};
+  if (editing) Object.assign(editing, data); else expenses.push(data);
+  stopEditing();
   render();
 };
+
+$('cancelEdit').onclick = () => { clearMessages(); stopEditing(); render(); };
 
 $('calc').onclick = () => {
   clearMessages();
