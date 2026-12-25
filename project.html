@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Делим счёт</title>
+<style>
+:root{color-scheme:light;--ink:#17324d;--bg:#e8f0f7;--paper:#fff;--accent:#1457d9;--err:#b3261e;--line:#b9c9d9}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 system-ui,sans-serif}
+main{max-width:480px;margin:24px auto;padding:20px;background:var(--paper)}
+h1{margin:0;font-size:34px}
+h2{margin:28px 0 8px;padding-top:16px;border-top:2px dashed var(--line);font-size:20px}
+input,select,button{font:inherit;color:inherit;min-height:44px;border:1px solid var(--line);border-radius:6px;padding:8px 10px;background:#fff}
+input:not([type=checkbox]),select{width:100%;margin-bottom:8px}
+button{cursor:pointer}
+.main{background:var(--accent);border-color:var(--accent);color:#fff;width:100%}
+fieldset{border:0;padding:0;margin:0 0 8px}
+fieldset label{display:inline-flex;gap:6px;align-items:center;margin-right:16px;min-height:36px}
+ul{list-style:none;padding:0;margin:8px 0}
+li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0}
+#result li{font-size:20px;font-weight:600}
+.error{color:var(--err);margin:6px 0}
+</style>
+</head>
+<body>
+<main>
+<h1>Делим счёт</h1>
+<p>Добавьте участников и траты, чтобы узнать, кто кому переводит.</p>
+
+<h2>Участники</h2>
+<form id="personForm">
+  <input id="name" placeholder="Имя" aria-label="Имя" maxlength="30">
+  <button>Добавить участника</button>
+</form>
+<p class="error" id="personError" role="alert"></p>
+<ul id="people"></ul>
+
+<h2>Траты</h2>
+<form id="expenseForm" novalidate>
+  <input id="title" placeholder="На что (например, еда)" aria-label="Название траты" maxlength="40">
+  <input id="amount" type="number" step="0.01" inputmode="decimal" placeholder="Сумма, ₽" aria-label="Сумма в рублях">
+  <label>Кто платил <select id="payer"></select></label>
+  <fieldset id="shares"></fieldset>
+  <button>Добавить трату</button>
+</form>
+<p class="error" id="expenseError" role="alert"></p>
+<ul id="expenses"></ul>
+
+<h2>Расчёт</h2>
+<button class="main" id="calc">Рассчитать</button>
+<p class="error" id="calcError" role="alert"></p>
+<ul id="result" aria-live="polite"></ul>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let people = [], expenses = [], nextId = 1;
+const nameOf = id => people.find(p => p.id === id).name;
+const money = k => (k / 100).toLocaleString('ru-RU', {maximumFractionDigits: 2}) + ' ₽';
+
+function row(list, text, onDelete) {
+  const li = document.createElement('li');
+  li.append(Object.assign(document.createElement('span'), {textContent: text}));
+  if (onDelete) li.append(Object.assign(document.createElement('button'), {type: 'button', textContent: 'Удалить', onclick: onDelete}));
+  list.append(li);
+}
+
+function clearMessages() {
+  ['personError', 'expenseError', 'calcError'].forEach(id => $(id).textContent = '');
+  $('result').replaceChildren();
+}
+
+function render() {
+  const payer = Number($('payer').value);
+  const off = [...document.querySelectorAll('#shares input:not(:checked)')].map(i => Number(i.value));
+  $('people').replaceChildren();
+  $('payer').replaceChildren();
+  $('shares').replaceChildren('На кого делить: ');
+  people.forEach(p => {
+    row($('people'), p.name, () => {
+      clearMessages();
+      if (expenses.some(e => e.payer === p.id || e.shares.includes(p.id))) {
+        $('personError').textContent = `${p.name} участвует в тратах. Сначала удалите эти траты.`;
+        return;
+      }
+      people = people.filter(x => x !== p);
+      render();
+    });
+    $('payer').add(new Option(p.name, p.id, false, p.id === payer));
+    const label = document.createElement('label');
+    const box = Object.assign(document.createElement('input'), {type: 'checkbox', value: p.id, checked: !off.includes(p.id)});
+    label.append(box, p.name);
+    $('shares').append(label);
+  });
+  $('expenses').replaceChildren();
+  expenses.forEach(e => row($('expenses'),
+    `${e.title}: ${money(e.sum)}, платил(а) ${nameOf(e.payer)}, на: ${e.shares.map(nameOf).join(', ')}`,
+    () => { expenses = expenses.filter(x => x !== e); clearMessages(); render(); }));
+}
+
+$('personForm').onsubmit = ev => {
+  ev.preventDefault();
+  clearMessages();
+  const name = $('name').value.trim();
+  if (!name) return $('personError').textContent = 'Введите имя.';
+  if (people.some(p => p.name.toLowerCase() === name.toLowerCase()))
+    return $('personError').textContent = 'Такое имя уже есть. Добавьте фамилию или букву.';
+  people.push({id: nextId++, name});
+  $('name').value = '';
+  render();
+};
+
+$('expenseForm').onsubmit = ev => {
+  ev.preventDefault();
+  clearMessages();
+  const fail = text => $('expenseError').textContent = text;
+  if (people.length < 2) return fail('Сначала добавьте хотя бы двух участников.');
+  const sum = Math.round(Number($('amount').value) * 100);
+  if (!(sum > 0)) return fail('Введите сумму больше нуля.');
+  const shares = [...document.querySelectorAll('#shares input:checked')].map(i => Number(i.value));
+  if (!shares.length) return fail('Отметьте, на кого делить трату.');
+  expenses.push({title: $('title').value.trim() || 'Трата', sum, payer: Number($('payer').value), shares});
+  $('title').value = $('amount').value = '';
+  document.querySelectorAll('#shares input').forEach(i => i.checked = true);
+  render();
+};
+
+$('calc').onclick = () => {
+  clearMessages();
+  if (people.length < 2) return $('calcError').textContent = 'Добавьте хотя бы двух участников.';
+  if (!expenses.length) return $('calcError').textContent = 'Добавьте хотя бы одну трату.';
+  // Баланс в копейках: заплатил минус своя доля
+  const bal = new Map(people.map(p => [p.id, 0]));
+  expenses.forEach(e => {
+    bal.set(e.payer, bal.get(e.payer) + e.sum);
+    const base = Math.floor(e.sum / e.shares.length), rest = e.sum % e.shares.length;
+    e.shares.forEach((id, i) => bal.set(id, bal.get(id) - base - (i < rest ? 1 : 0)));
+  });
+  const debtors = [...bal].filter(([, v]) => v < 0).map(([id, v]) => ({id, left: -v}));
+  const creditors = [...bal].filter(([, v]) => v > 0).map(([id, v]) => ({id, left: v}));
+  let d = 0, c = 0;
+  while (d < debtors.length && c < creditors.length) {
+    const pay = Math.min(debtors[d].left, creditors[c].left);
+    row($('result'), `${nameOf(debtors[d].id)} → ${nameOf(creditors[c].id)}: ${money(pay)}`);
+    debtors[d].left -= pay;
+    creditors[c].left -= pay;
+    if (!debtors[d].left) d++;
+    if (!creditors[c].left) c++;
+  }
+  if (!debtors.length) row($('result'), 'Все в расчёте, переводить ничего не нужно.');
+};
+
+render();
+</script>
+</body>
+</html>
